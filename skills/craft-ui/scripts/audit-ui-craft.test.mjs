@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { auditSource, checkSkillIntegrity } from './audit-ui-craft.mjs'
+import { recommendLibraries, validateOssRegistry } from './recommend-motion.mjs'
 
 const skillDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = resolve(skillDir, '../..')
@@ -169,11 +170,49 @@ export function GoodButton({ onClick }: { onClick: () => void }) {
         allViolations.push(...auditSource(`references/${name}#block${blockIdx}.${ext}`, code))
       }
     }
-    const tokensCssPath = join(repoRoot, 'templates/tokens.css')
-    if (existsSync(tokensCssPath)) {
-      allViolations.push(...auditSource('templates/tokens.css', readFileSync(tokensCssPath, 'utf8')))
+    const tokensPath = join(repoRoot, 'templates/tokens.css')
+    if (existsSync(tokensPath)) {
+      allViolations.push(...auditSource('templates/tokens.css', readFileSync(tokensPath, 'utf8')))
     }
     assert.deepEqual(allViolations, [])
+  })
+
+  it('catches Tailwind arbitrary magic values, z-index chaos, missing button type, unlabeled icon buttons, and layout keyframes', () => {
+    const badTsx = `
+export function Bad() {
+  return (
+    <div className="p-[13px] text-[#333] z-[9999]">
+      <button><svg viewBox="0 0 16 16" /></button>
+    </div>
+  )
+}
+`
+    const rules = new Set(auditSource('src/Bad.tsx', badTsx).map((v) => v.rule))
+    assert.ok(rules.has('tailwind-arbitrary-magic'))
+    assert.ok(rules.has('z-index-chaos'))
+    assert.ok(rules.has('button-missing-type'))
+    assert.ok(rules.has('icon-button-no-label'))
+
+    const badCss = `@keyframes slide { from { top: 0; } to { top: 20px; } }\n.pop { z-index: 99999; }\n`
+    const cssRules = new Set(auditSource('src/bad.css', badCss).map((v) => v.rule))
+    assert.ok(cssRules.has('non-composited-keyframe'))
+    assert.ok(cssRules.has('z-index-chaos'))
+  })
+
+  it('validates the GitHub OSS motion registry and recommends framework-matched MIT libraries for React and Vue', () => {
+    assert.deepEqual(validateOssRegistry(), [])
+
+    const reactRecs = recommendLibraries({ framework: 'react', needs: ['drawer', 'toast', 'animated-icons'] })
+    const reactRepos = new Set(reactRecs.recommendations.map((r) => r.repo))
+    assert.ok(reactRepos.has('emilkowalski/vaul'))
+    assert.ok(reactRepos.has('emilkowalski/sonner'))
+    assert.ok(reactRepos.has('pqoqubbw/icons'))
+
+    const vueRecs = recommendLibraries({ framework: 'vue', needs: ['drawer', 'animated-blocks', 'odometer'] })
+    const vueRepos = new Set(vueRecs.recommendations.map((r) => r.repo))
+    assert.ok(vueRepos.has('unovue/vaul-vue'))
+    assert.ok(vueRepos.has('unovue/inspira-ui'))
+    assert.ok(vueRepos.has('barvian/number-flow'))
   })
 
   it('catches nested JSON forbidden punctuation and passes skill integrity check', () => {

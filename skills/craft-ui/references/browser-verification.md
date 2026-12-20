@@ -20,15 +20,17 @@ node skills/craft-ui/scripts/verify-motion.mjs \
   --expect-dark
 ```
 
+Authenticated & drag flags: `--storage-state auth.json` (Playwright session), `--header "Authorization: Bearer ..."`, `--drag-from <sel> --drag-to <sel>` (captures `motion-drag-near.png` & `motion-drag-over.png`), `--fail-on-dom-audit` (turns WCAG contrast / mobile tap-target findings into hard CI failures).
+
 What `verify-motion.mjs` checks and enforces (exits non-zero on ANY failure):
 
 1. **Desktop Light (`1280×800`)**, **Desktop Dark (`1280×800`, `colorScheme: 'dark'`)**, and **Mobile Reduced-Motion (`390×844`)** screenshots — with `console.error` / `pageerror` listeners AND `scrollWidth <= innerWidth` overflow checks on **all three** viewports.
 2. **Dark-mode luminance verification** (`--expect-dark`): confirms computed page background luminance actually drops `< 0.25` in dark mode (catches pages silently stuck in light mode).
-3. **0.1x Slow-Mo Filmstrip** (`motion-00-before.png`, `motion-01-slow-30.png`, `motion-02-slow-65.png`, `motion-03-settled.png`): enables CDP `Animation.enable` + `Animation.setPlaybackRate(0.1)` and samples proportionally to `--duration-ms`.
-   - **Note for JS-driven `motion` / `motion-v` springs**: CDP `setPlaybackRate` slows CSS/WAAPI only. To inspect JS springs at `0.1x`, temporarily multiply `<MotionConfig transition={{ duration: base * 10 }}>` during dev review (and restore before commit).
+3. **Real CSS + JS `0.1x` Slow-Mo Filmstrip** (`motion-00-before.png`, `motion-01-slow-30.png`, `motion-02-slow-65.png`, `motion-03-settled.png`): combines CDP `Animation.setPlaybackRate(0.1)` (for CSS/WAAPI) with an automatic `performance.now` / `requestAnimationFrame` virtual clock shim (so `motion` / `motion-v` JS springs ALSO slow to `0.1x` with zero app code edits!).
 4. **Real Mid-Flight Interruption Test**: captures `before` & settled `target` coordinates numerically, resets, clicks `--click`, interrupts at ~28% of `--duration-ms`, clicks `--interrupt-click`, waits until animations settle, and asserts `mid` was strictly between `before` and `target` AND `after` returned within `1px` of `before`.
-5. **Real Reduced-Motion Pass** (`reducedMotion: 'reduce'`): clicks `--click` under reduced motion and verifies zero errors and clean state transition.
-6. **Offscreen Infinite-Loop & RAF Budget**: auto-detects the actual scrollable container (or `--scroll-container <sel>`), scrolls down, waits `600ms` for finite transitions to settle, and fails if any infinite/long (`> 2000ms`) CSS/WAAPI animations remain `running` offscreen (`offscreenRunning.length > 0`).
+5. **Real DOM WCAG 2.1 Contrast & Mobile Tap-Target Scanner**: computes true composited foreground/background WCAG ratios (`>= 4.5:1` body, `>= 3:1` large) across Light, Dark, and Mobile viewports, and flags cramped mobile tap targets (`< 32px`).
+6. **Single-Page HTML Review Sheet (`<out>/report.html`)**: stitches all screenshots, `0.1x` slow-mo frames, interruption telemetry, WCAG contrast results, and offscreen loop diagnostics into one inspectable page.
+7. **Offscreen Infinite-Loop & RAF Budget**: auto-detects the actual scrollable container (or `--scroll-container <sel>`), scrolls down, waits `600ms` for finite transitions to settle, and fails if any infinite/long (`> 2000ms`) CSS/WAAPI animations remain `running` offscreen (`offscreenRunning.length > 0`).
 
 ---
 

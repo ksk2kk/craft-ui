@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// Universal Playwright live browser visual, 0.1x slow-mo, mid-flight interruption, dark-mode & offscreen-perf verifier.
-// Auto-resolves playwright from --playwright-from, CWD, ancestor monorepo packages, or global install.
-import { existsSync, mkdirSync } from 'node:fs'
+// Universal Playwright live browser verifier (v0.2.0):
+// Desktop Light/Dark + luminance check, Mobile 390x844 reduced-motion pass, CSS+JS 0.1x slow-mo filmstrip,
+// numeric mid-flight interruption test, drag proximity capture, real DOM WCAG contrast & tap-target scan,
+// offscreen infinite-loop detector, authenticated --storage-state support, and single-page report.html.
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 
@@ -14,10 +16,17 @@ function parseArgs(argv) {
     click: '',
     interruptClick: '',
     track: '',
+    dragFrom: '',
+    dragTo: '',
     scrollContainer: '',
+    storageState: '',
     playwrightFrom: '',
+    extraHeaders: {},
     durationMs: 240,
     expectDark: false,
+    slowJs: true,
+    auditDom: true,
+    failOnDomAudit: false,
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -28,10 +37,21 @@ function parseArgs(argv) {
     else if (a === '--click') opts.click = argv[++i] || ''
     else if (a === '--interrupt-click') opts.interruptClick = argv[++i] || ''
     else if (a === '--track') opts.track = argv[++i] || ''
+    else if (a === '--drag-from') opts.dragFrom = argv[++i] || ''
+    else if (a === '--drag-to') opts.dragTo = argv[++i] || ''
     else if (a === '--scroll-container') opts.scrollContainer = argv[++i] || ''
+    else if (a === '--storage-state') opts.storageState = argv[++i] || ''
     else if (a === '--playwright-from') opts.playwrightFrom = argv[++i] || ''
     else if (a === '--duration-ms') opts.durationMs = Math.max(80, Number(argv[++i]) || 240)
     else if (a === '--expect-dark') opts.expectDark = true
+    else if (a === '--no-slow-js') opts.slowJs = false
+    else if (a === '--no-audit-dom') opts.auditDom = false
+    else if (a === '--fail-on-dom-audit') opts.failOnDomAudit = true
+    else if (a === '--header') {
+      const raw = argv[++i] || ''
+      const idx = raw.indexOf(':')
+      if (idx > 0) opts.extraHeaders[raw.slice(0, idx).trim()] = raw.slice(idx + 1).trim()
+    }
   }
   return opts
 }
@@ -52,23 +72,42 @@ function loadPlaywright(fromHint) {
   }
   for (const pkgPath of candidates) {
     try {
-      const req = createRequire(pkgPath)
-      return req('playwright')
+      return createRequire(pkgPath)('playwright')
     } catch {
       // try next candidate
     }
   }
   try {
-    const req = createRequire(import.meta.url)
-    return req('playwright')
+    return createRequire(import.meta.url)('playwright')
   } catch {
     console.error(
       'craft-ui verify-motion error: could not resolve "playwright".\n' +
-        'Install it in your project (`npm i -D playwright && npx playwright install chromium`) or pass `--playwright-from <package-dir>`.',
+        'Install it (`npm i -D playwright && npx playwright install chromium`) or pass `--playwright-from <package-dir>`.',
     )
     process.exit(2)
   }
 }
+
+// Virtual clock shim so JS-driven spring libraries (motion / motion-v) also slow to 0.1x during slow-mo capture.
+const RAF_TIME_SCALE_SHIM = `(() => {
+  const origNow = performance.now.bind(performance);
+  const origRaf = window.requestAnimationFrame.bind(window);
+  let scale = 1;
+  let lastReal = origNow();
+  let virtualNow = lastReal;
+  const currentVirtual = () => {
+    const now = origNow();
+    virtualNow += (now - lastReal) * scale;
+    lastReal = now;
+    return virtualNow;
+  };
+  Object.defineProperty(window, '__craftTimeScale', {
+    get: () => scale,
+    set: (v) => { currentVirtual(); scale = Math.max(0.05, Number(v) || 1); },
+  });
+  performance.now = () => currentVirtual();
+  window.requestAnimationFrame = (cb) => origRaf(() => cb(currentVirtual()));
+})();`
 
 function distXY(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y)
@@ -153,6 +192,146 @@ async function scrollAndMeasureOffscreen(page, containerSel) {
   })
 }
 
+// Evaluates real DOM WCAG 2.1 text contrast and (on mobile) interactive tap-target ergonomics.
+async function runDomContrastAndTargetAudit(page, checkTapTargets) {
+  return page.evaluate((doTargets) => {
+    const parseRgba = (str) => {
+      const m = String(str || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/)
+      if (!m) return null
+      return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) }
+    }
+    const compositeOver = (fg, bg) => {
+      const a = fg.a
+      return {
+        r: Math.round(fg.r * a + bg.r * (1 - a)),
+        g: Math.round(fg.g * a + bg.g * (1 - a)),
+        b: Math.round(fg.b * a + bg.b * (1 - a)),
+        a: 1,
+      }
+    }
+    const relLum = ({ r, g, b }) => {
+      const ch = [r, g, b].map((v) => {
+        const s = v / 255
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+    }
+    const contrastRatio = (c1, c2) => {
+      const l1 = relLum(c1)
+      const l2 = relLum(c2)
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+    }
+    const effectiveBg = (el, rect) => {
+      // Check visually stacked layers behind el (handles position:absolute layoutId pills as well as ancestors).
+      const layers = []
+      const cx = Math.min(window.innerWidth - 1, Math.max(1, rect.left + rect.width / 2))
+      const cy = Math.min(window.innerHeight - 1, Math.max(1, rect.top + rect.height / 2))
+      const stack = typeof document.elementsFromPoint === 'function' ? document.elementsFromPoint(cx, cy) : []
+      const idx = stack.indexOf(el)
+      const behind = idx >= 0 ? stack.slice(idx) : []
+      if (behind.length > 0) {
+        // Also inspect pointer-events:none visual backdrops (e.g. gliding layoutId pills) inside el's parent.
+        const parent = el.parentElement
+        if (parent) {
+          for (const sib of parent.children) {
+            if (sib === el) continue
+            const sst = getComputedStyle(sib)
+            if (sst.pointerEvents !== 'none') continue
+            if (sst.visibility === 'hidden' || Number(sst.opacity) < 0.05) continue
+            if (sst.clipPath && /100%/.test(sst.clipPath)) continue
+            const sr = sib.getBoundingClientRect()
+            if (cx >= sr.left && cx <= sr.right && cy >= sr.top && cy <= sr.bottom) {
+              const sbg = parseRgba(sst.backgroundColor)
+              if (sbg && sbg.a > 0) {
+                const effA = sbg.a * Number(sst.opacity)
+                layers.push({ ...sbg, a: effA })
+                if (effA >= 0.99) break
+              }
+            }
+          }
+        }
+        if (layers.length === 0 || layers[layers.length - 1].a < 0.99) {
+          for (const node of behind) {
+            const bg = parseRgba(getComputedStyle(node).backgroundColor)
+            if (bg && bg.a > 0) {
+              layers.push(bg)
+              if (bg.a >= 0.99) break
+            }
+          }
+        }
+      } else {
+        let cur = el
+        while (cur) {
+          const bg = parseRgba(getComputedStyle(cur).backgroundColor)
+          if (bg && bg.a > 0) {
+            layers.push(bg)
+            if (bg.a >= 0.99) break
+          }
+          cur = cur.parentElement
+        }
+      }
+      let base = { r: 255, g: 255, b: 255, a: 1 }
+      for (let i = layers.length - 1; i >= 0; i--) base = compositeOver(layers[i], base)
+      return base
+    }
+
+    const contrastIssues = []
+    const seenTexts = new Set()
+    for (const el of document.querySelectorAll('h1,h2,h3,h4,p,span,a,button,label,strong,li,td,th')) {
+      if (contrastIssues.length >= 12) break
+      const st = getComputedStyle(el)
+      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) < 0.2) continue
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue
+      const r = el.getBoundingClientRect()
+      if (r.width < 4 || r.height < 4 || r.bottom < 0 || r.top > window.innerHeight) continue
+      const ownText = Array.from(el.childNodes)
+        .filter((n) => n.nodeType === 3)
+        .map((n) => n.textContent?.trim() || '')
+        .join(' ')
+        .trim()
+      if (!ownText || seenTexts.has(ownText.slice(0, 32))) continue
+      const fgRaw = parseRgba(st.color)
+      if (!fgRaw || fgRaw.a < 0.2) continue
+      const bg = effectiveBg(el, r)
+      const fg = compositeOver(fgRaw, bg)
+      const ratio = contrastRatio(fg, bg)
+      const fontSize = parseFloat(st.fontSize) || 14
+      const fontWeight = parseInt(st.fontWeight, 10) || 400
+      const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700)
+      const minReq = isLarge ? 3.0 : 4.5
+      if (ratio < minReq) {
+        seenTexts.add(ownText.slice(0, 32))
+        contrastIssues.push({
+          tag: el.tagName.toLowerCase(),
+          text: ownText.slice(0, 40),
+          ratio: Number(ratio.toFixed(2)),
+          minReq,
+        })
+      }
+    }
+
+    const tapTargetIssues = []
+    if (doTargets) {
+      for (const el of document.querySelectorAll('button, a[href], [role="button"], [role="tab"]')) {
+        if (tapTargetIssues.length >= 12) break
+        const st = getComputedStyle(el)
+        if (st.display === 'none' || st.visibility === 'hidden') continue
+        const r = el.getBoundingClientRect()
+        if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > window.innerHeight) continue
+        if (r.width < 32 || r.height < 32) {
+          tapTargetIssues.push({
+            tag: el.tagName.toLowerCase(),
+            label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 32),
+            w: Math.round(r.width),
+            h: Math.round(r.height),
+          })
+        }
+      }
+    }
+    return { contrastIssues, tapTargetIssues }
+  }, checkTapTargets)
+}
+
 async function measureBgLuminance(page, rootSel) {
   return page.evaluate((sel) => {
     const pickBg = (el) => {
@@ -178,12 +357,84 @@ async function measureBgLuminance(page, rootSel) {
   }, rootSel)
 }
 
+function escapeHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+function writeHtmlReport(outDir, report, shots) {
+  const badge = (ok, label) =>
+    `<span class="pill ${ok ? 'ok' : 'fail'}">${ok ? 'PASS' : 'FAIL'} · ${escapeHtml(label)}</span>`
+  const imgCards = shots
+    .map(
+      (s) =>
+        `<figure class="shot"><figcaption>${escapeHtml(s.label)}</figcaption><img src="${escapeHtml(s.file)}" alt="${escapeHtml(s.label)}" /></figure>`,
+    )
+    .join('\n')
+  const domIssuesHtml = ['desktopLight', 'desktopDark', 'mobile']
+    .map((k) => {
+      const d = report.domAudit?.[k]
+      if (!d) return ''
+      const cRows = (d.contrastIssues || [])
+        .map((c) => `<li><code>${escapeHtml(c.tag)}</code> "${escapeHtml(c.text)}" — contrast <b>${c.ratio}:1</b> (min ${c.minReq}:1)</li>`)
+        .join('')
+      const tRows = (d.tapTargetIssues || [])
+        .map((t) => `<li><code>${escapeHtml(t.tag)}</code> "${escapeHtml(t.label)}" — <b>${t.w}×${t.h}px</b> (&lt; 32px)</li>`)
+        .join('')
+      if (!cRows && !tRows) return `<p class="muted">${escapeHtml(k)}: 0 contrast/tap-target issues</p>`
+      return `<h4>${escapeHtml(k)}</h4><ul>${cRows}${tRows}</ul>`
+    })
+    .join('\n')
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>craft-ui Visual & Motion Report</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 28px; background: #0f1116; color: #f2f4f8; font: 14px/1.6 -apple-system, BlinkMacSystemFont, sans-serif; }
+  h1, h2, h3, h4 { margin: 0 0 10px; letter-spacing: -0.02em; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 20px; }
+  .pill { display: inline-flex; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .pill.ok { background: rgba(21,128,61,0.2); color: #4ade80; border: 1px solid rgba(74,222,128,0.3); }
+  .pill.fail { background: rgba(217,45,32,0.2); color: #f87171; border: 1px solid rgba(248,113,113,0.35); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin: 16px 0 28px; }
+  .shot { margin: 0; padding: 12px; border-radius: 16px; background: #161922; border: 1px solid rgba(255,255,255,0.09); }
+  .shot figcaption { font-size: 12.5px; color: #b4bccb; margin-bottom: 8px; font-weight: 600; }
+  .shot img { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid rgba(255,255,255,0.08); }
+  .card { padding: 16px 18px; border-radius: 16px; background: #161922; border: 1px solid rgba(255,255,255,0.09); margin-bottom: 16px; }
+  pre { margin: 0; overflow-x: auto; font-size: 12px; color: #cbd5e1; }
+  .muted { color: #8892a6; margin: 4px 0; }
+  ul { margin: 6px 0 12px; padding-left: 18px; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <h1>craft-ui Verification Report</h1>
+    ${badge(report.errors.length === 0, `${report.errors.length} console/page errors`)}
+    ${badge(Boolean(report.overflow.desktopLight?.ok && report.overflow.desktopDark?.ok && report.overflow.mobile?.ok), 'Zero Overflow')}
+    ${badge(report.darkModeOk, `Dark Lum ${report.darkLuminance}`)}
+    ${badge(report.reducedMotionOk, 'Reduced Motion')}
+    ${badge(report.offscreenRunning.length === 0, `${report.offscreenRunning.length} Offscreen Loops`)}
+    ${report.interruption ? badge(report.interruption.reversedCleanly, `Interrupt err=${report.interruption.afterErr}px`) : ''}
+  </div>
+  <p class="muted">Target URL: <code>${escapeHtml(report.url)}</code></p>
+  <section class="grid">${imgCards}</section>
+  <section class="card"><h3>DOM WCAG Contrast &amp; Tap Targets</h3>${domIssuesHtml}</section>
+  <section class="card"><h3>Raw Telemetry JSON</h3><pre>${escapeHtml(JSON.stringify(report, null, 2))}</pre></section>
+</body>
+</html>`
+  writeFileSync(resolve(outDir, 'report.html'), html, 'utf8')
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
   if (!opts.url) {
     console.error(
       'Usage: node verify-motion.mjs --url <http://...> [--out <dir>] [--wait-for <sel>] [--root <sel>] ' +
-        '[--click <sel>] [--interrupt-click <sel>] [--track <sel>] [--duration-ms 240] [--expect-dark] [--playwright-from <dir>]',
+        '[--click <sel>] [--interrupt-click <sel>] [--track <sel>] [--drag-from <sel> --drag-to <sel>] ' +
+        '[--storage-state <file>] [--header <k:v>] [--duration-ms 240] [--expect-dark] [--fail-on-dom-audit] [--playwright-from <dir>]',
     )
     process.exit(2)
   }
@@ -198,17 +449,29 @@ async function main() {
   }
 
   const errors = []
+  const shots = []
   const report = {
     url: opts.url,
     outDir: opts.out,
+    reportHtml: resolve(opts.out, 'report.html'),
     overflow: {},
     darkLuminance: null,
     darkModeOk: true,
     interruption: null,
     slowMoCaptured: false,
+    dragCaptured: false,
     reducedMotionOk: false,
     offscreenRunning: [],
+    domAudit: {},
     errors,
+  }
+
+  const baseContextOpts = {}
+  if (opts.storageState && existsSync(resolve(opts.storageState))) {
+    baseContextOpts.storageState = resolve(opts.storageState)
+  }
+  if (Object.keys(opts.extraHeaders).length > 0) {
+    baseContextOpts.extraHTTPHeaders = opts.extraHeaders
   }
 
   const attachErrorListeners = (p, label) => {
@@ -219,8 +482,9 @@ async function main() {
   }
 
   try {
-    // 1. Desktop Light (1280x800)
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' })
+    // 1. Desktop Light (1280x800) + 0.1x Slow-Mo (CSS + JS rAF) + Interruption + Drag
+    const ctx = await browser.newContext({ ...baseContextOpts, viewport: { width: 1280, height: 800 }, colorScheme: 'light' })
+    if (opts.slowJs) await ctx.addInitScript(RAF_TIME_SCALE_SHIM)
     const page = await ctx.newPage()
     attachErrorListeners(page, 'desktop-light')
 
@@ -228,29 +492,38 @@ async function main() {
     await page.waitForSelector(opts.waitFor)
     await page.waitForTimeout(350)
     await page.screenshot({ path: resolve(opts.out, '01-desktop-light.png') })
+    shots.push({ label: 'Desktop Light (1280×800)', file: '01-desktop-light.png' })
 
     report.overflow.desktopLight = await page.evaluate(() => ({
       scrollW: document.documentElement.scrollWidth,
       innerW: window.innerWidth,
       ok: document.documentElement.scrollWidth <= window.innerWidth,
     }))
+    if (opts.auditDom) {
+      report.domAudit.desktopLight = await runDomContrastAndTargetAudit(page, false)
+    }
 
-    // Optional: 0.1x slow-mo filmstrip + numeric mid-flight interruption check
     if (opts.click) {
       const cdp = await ctx.newCDPSession(page)
       await cdp.send('Animation.enable')
       const before = opts.track ? await readTrackPosSafe(page, opts.track) : null
       await page.screenshot({ path: resolve(opts.out, 'motion-00-before.png') })
+      shots.push({ label: '0.1x Slow-Mo · 00 Before', file: 'motion-00-before.png' })
 
       await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.1 })
+      if (opts.slowJs) await page.evaluate(() => { window.__craftTimeScale = 0.1 })
       await page.locator(opts.click).first().click()
       await page.waitForTimeout(Math.round(opts.durationMs * 3))
       await page.screenshot({ path: resolve(opts.out, 'motion-01-slow-30.png') })
+      shots.push({ label: '0.1x Slow-Mo · 30%', file: 'motion-01-slow-30.png' })
       await page.waitForTimeout(Math.round(opts.durationMs * 3.5))
       await page.screenshot({ path: resolve(opts.out, 'motion-02-slow-65.png') })
+      shots.push({ label: '0.1x Slow-Mo · 65%', file: 'motion-02-slow-65.png' })
       await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 })
+      if (opts.slowJs) await page.evaluate(() => { window.__craftTimeScale = 1 })
       await waitAnimationsSettled(page, 1200)
       await page.screenshot({ path: resolve(opts.out, 'motion-03-settled.png') })
+      shots.push({ label: '0.1x Slow-Mo · 100% Settled', file: 'motion-03-settled.png' })
       report.slowMoCaptured = true
 
       const target = opts.track ? await readTrackPosSafe(page, opts.track) : null
@@ -287,11 +560,34 @@ async function main() {
       }
     }
 
+    if (opts.dragFrom && opts.dragTo) {
+      const fromBox = await page.locator(opts.dragFrom).first().boundingBox()
+      const toBox = await page.locator(opts.dragTo).first().boundingBox()
+      if (fromBox && toBox) {
+        const sx = fromBox.x + fromBox.width / 2
+        const sy = fromBox.y + fromBox.height / 2
+        const tx = toBox.x + toBox.width / 2
+        const ty = toBox.y + toBox.height / 2
+        await page.mouse.move(sx, sy)
+        await page.mouse.down()
+        await page.mouse.move(sx + (tx - sx) * 0.72, sy + (ty - sy) * 0.72, { steps: 10 })
+        await page.waitForTimeout(140)
+        await page.screenshot({ path: resolve(opts.out, 'motion-drag-near.png') })
+        shots.push({ label: 'Drag Approach (72%)', file: 'motion-drag-near.png' })
+        await page.mouse.move(tx, ty, { steps: 8 })
+        await page.waitForTimeout(140)
+        await page.screenshot({ path: resolve(opts.out, 'motion-drag-over.png') })
+        shots.push({ label: 'Drag Over Target', file: 'motion-drag-over.png' })
+        await page.mouse.up()
+        report.dragCaptured = true
+      }
+    }
+
     report.offscreenRunning = await scrollAndMeasureOffscreen(page, opts.scrollContainer)
     await ctx.close()
 
     // 2. Desktop Dark (1280x800)
-    const darkCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' })
+    const darkCtx = await browser.newContext({ ...baseContextOpts, viewport: { width: 1280, height: 800 }, colorScheme: 'dark' })
     const darkPage = await darkCtx.newPage()
     attachErrorListeners(darkPage, 'desktop-dark')
     await darkPage.goto(opts.url, { waitUntil: 'domcontentloaded' })
@@ -304,11 +600,16 @@ async function main() {
     }))
     report.darkLuminance = await measureBgLuminance(darkPage, opts.root)
     report.darkModeOk = !opts.expectDark || report.darkLuminance < 0.25
+    if (opts.auditDom) {
+      report.domAudit.desktopDark = await runDomContrastAndTargetAudit(darkPage, false)
+    }
     await darkPage.screenshot({ path: resolve(opts.out, '02-desktop-dark.png') })
+    shots.push({ label: 'Desktop Dark (1280×800)', file: '02-desktop-dark.png' })
     await darkCtx.close()
 
-    // 3. Mobile Light (390x844) + Real Reduced-Motion Pass
+    // 3. Mobile Light (390x844) + Real Reduced-Motion Pass + Tap Target Audit
     const mobCtx = await browser.newContext({
+      ...baseContextOpts,
       viewport: { width: 390, height: 844 },
       colorScheme: 'light',
       reducedMotion: 'reduce',
@@ -328,14 +629,26 @@ async function main() {
       innerW: window.innerWidth,
       ok: document.documentElement.scrollWidth <= window.innerWidth,
     }))
+    if (opts.auditDom) {
+      report.domAudit.mobile = await runDomContrastAndTargetAudit(mobPage, true)
+    }
     report.reducedMotionOk = mediaReduced
     await mobPage.screenshot({ path: resolve(opts.out, '03-mobile-reduced.png') })
+    shots.push({ label: 'Mobile Reduced-Motion (390×844)', file: '03-mobile-reduced.png' })
     await mobCtx.close()
   } finally {
     await browser.close()
   }
 
+  writeHtmlReport(opts.out, report, shots)
   console.log(JSON.stringify(report, null, 2))
+
+  const domContrastFails =
+    (report.domAudit.desktopLight?.contrastIssues?.length || 0) +
+    (report.domAudit.desktopDark?.contrastIssues?.length || 0) +
+    (report.domAudit.mobile?.contrastIssues?.length || 0)
+  const domTapFails = report.domAudit.mobile?.tapTargetIssues?.length || 0
+
   const failed =
     errors.length > 0 ||
     !report.overflow.desktopLight?.ok ||
@@ -344,7 +657,8 @@ async function main() {
     !report.darkModeOk ||
     !report.reducedMotionOk ||
     report.interruption?.reversedCleanly === false ||
-    report.offscreenRunning.length > 0
+    report.offscreenRunning.length > 0 ||
+    (opts.failOnDomAudit && (domContrastFails > 0 || domTapFails > 0))
   process.exit(failed ? 1 : 0)
 }
 

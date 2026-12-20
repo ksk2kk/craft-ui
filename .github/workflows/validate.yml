@@ -13,24 +13,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Run unit tests & recipe audit
+      - name: Run unit tests, recipe & OSS registry checks
         run: npm test
-      - name: Check skill integrity & starter tokens
+      - name: Run deterministic hook, scanner, recommender & manifest evals
+        run: npm run eval
+      - name: Check skill integrity & tokens
         run: npm run check:skill
-      - name: Verify manifest versions match VERSION
-        run: |
-          node -e '
-            const fs = require("node:fs");
-            const ver = fs.readFileSync("VERSION", "utf8").trim();
-            for (const p of [
-              "package.json",
-              "plugin.json",
-              ".antigravity-plugin/plugin.json",
-              ".claude-plugin/plugin.json",
-              ".cursor-plugin/plugin.json",
-            ]) {
-              const j = JSON.parse(fs.readFileSync(p, "utf8"));
-              if (j.version !== ver) throw new Error(`${p} version ${j.version} !== ${ver}`);
-            }
-            console.log(`All manifests aligned on v${ver}`);
-          '
+      - name: Verify GitHub OSS motion & HCI registry integrity
+        run: npm run check:registry

@@ -1,85 +1,90 @@
 ---
 name: craft-ui
 description: >-
-  Opinionated UI, UX, and physical motion engineering skill for React, Vue 3,
-  and CSS/Tailwind web apps. Enforces DESIGN.md token lock, 8 interactive
-  states, zero-slop craft, interruptible spring motion, deterministic zero-dep
-  craft linting (.vue/.tsx/.jsx/.css), and live Chrome + 0.1x slow-mo +
-  mid-flight interruption verification with a ruthless rewrite-if-ugly gate.
-  Use for any frontend build, redesign, motion work, UX polish, or visual review.
+  Library-first UI, UX, and physical motion engineering suite for React, Vue 3,
+  and CSS/Tailwind. Routes agents to 30+ GitHub-verified MIT/Apache-2.0 open-source
+  HCI & motion libraries (motion, motion-v, motion-primitives, inspira-ui, magicui,
+  smoothui, kokonutui, coss, diceui, kibo-ui, lucide-animated, vaul, sonner,
+  number-flow, cmdk, lenis, paper-shaders, cobe, rive) instead of hand-rolling
+  cheap imitations—enforced by PostToolUse lint hooks, read-only craft-critic
+  review, DESIGN.md token extraction, and live Chrome 0.1x slow-mo + WCAG contrast
+  verification. Use for any frontend build, redesign, animation upgrade, UX polish,
+  or visual review.
 ---
 
-# craft-ui — Design Engineering & Physical Motion Skill
+# craft-ui v0.2 — Library-First Design Engineering & Physical Motion Suite
 
-Read your project's `DESIGN.md` first (if none exists, bootstrap one from `templates/DESIGN.md` and `templates/tokens.css` so color, typography, surface, curve, duration, and spring tokens are locked before editing UI).
+## Law #0: Never Hand-Roll Complex HCI Physics From Scratch
+
+**Stop hand-writing mediocre raw CSS/JS drawers, fake toast stacks, clunky counters, dashed upload boxes, or stiff modals.**
+Real interaction quality comes from pulling battle-tested MIT/Apache-2.0 open-source motion & HCI libraries from GitHub (via `scripts/recommend-motion.mjs` and `registry/oss-stack.json`) and **re-skinning them 100% to the project's `DESIGN.md` tokens** so they feel native—not stitched together and not cheap.
 
 Load only the reference doc(s) needed for the current task:
 
-- **Building CSS / WAAPI / React (`motion` + Radix) / Vue 3 (`motion-v` + `reka-ui`) animations** → [references/motion-recipes.md](references/motion-recipes.md)
-- **Coordinating groups, exits, interruption, or offscreen GPU/RAF performance** → [references/choreography-and-interrupt.md](references/choreography-and-interrupt.md)
-- **8 interactive states, form ergonomics, materiality, dark-mode parity, AI streaming UX, or hostile data** → [references/craft-and-states.md](references/craft-and-states.md)
-- **Live Chrome, 0.1x slow-mo filmstrip, state-machine workbench, and rewrite rubric** → [references/browser-verification.md](references/browser-verification.md)
+- **30+ GitHub-verified OSS motion & HCI libraries + Pull & Re-Skin Protocol** → [references/open-source-motion-stack.md](references/open-source-motion-stack.md)
+- **Core React (`motion` + Radix) / Vue 3 (`motion-v` + `reka-ui`) / CSS motion recipes** → [references/motion-recipes.md](references/motion-recipes.md)
+- **Choreography, mid-flight interruption, and offscreen GPU/RAF performance** → [references/choreography-and-interrupt.md](references/choreography-and-interrupt.md)
+- **8 interactive states, form ergonomics, materiality, dark-mode parity, AI streaming UX, and hostile data** → [references/craft-and-states.md](references/craft-and-states.md)
+- **Live Chrome, 0.1x CSS+JS slow-mo, WCAG contrast audit, HTML report, and rewrite rubric** → [references/browser-verification.md](references/browser-verification.md)
 
 ---
 
-## 1. Stack & Dependency Reality Check
+## 1. Command Modes
 
-- **Inspect `package.json` first**: Never assume libraries that are not installed. Match the host project's actual stack:
-  - **React**: `motion/react` (or `framer-motion`) + Radix UI / Base UI / Aria primitives (`whileTap`, `layoutId`, `var(--radix-popper-transform-origin)`).
-  - **Vue 3**: `motion-v` + `reka-ui` (`:while-press`, `:layout-id`, `var(--reka-popper-transform-origin)` — never React's `whileTap`).
-  - **Zero-dep CSS / Tailwind / Vanilla**: CSS transitions, `@starting-style`, `clip-path`, `grid-template-rows: 0fr -> 1fr`, and WAAPI (`el.animate()`).
-- **Motion install gate**: Only add a physics spring library when the surface genuinely needs interruptible springs, shared-element `layoutId` morphs, `popLayout` list reflow, or velocity-seeded drag release.
-- **No hand-rolled overlays**: Use accessible headless primitives (`Radix UI`, `reka-ui`, `Base UI`, `Headless UI`) for focus trap, Escape handling, and portal stacking.
+| Command | Action | Write Access |
+| --- | --- | --- |
+| `craft init` | Run `scripts/init-design-md.mjs <dir> --out DESIGN.md` to scan existing tokens, fonts, motion vars, and components into a locked `DESIGN.md` contract. | Writes `DESIGN.md` draft |
+| `craft stack` | Run `scripts/recommend-motion.mjs --need <categories> <dir>` to match project stack (React/Vue) to exact GitHub MIT/Apache-2.0 HCI libraries & CLI registries. | **Read-only** |
+| `craft build` / `craft polish` | Full 6-step loop: pre-flight audit → OSS library selection (`recommend-motion.mjs`) → pull & re-skin to `DESIGN.md` → 24-rule lint → live Chrome verification → `craft-critic`. | Normal edits |
+| `craft animate` | Upgrade flat/lifeless surfaces by pulling real open-source interaction primitives (`motion-primitives`, `inspira-ui`, `vaul`, `sonner`, `number-flow`, `lucide-animated`, `paper-shaders`) and verifying at `0.1x` slow-mo. | Normal edits |
+| `craft audit` | Static 24-rule lint (`audit-ui-craft.mjs`) + live DOM WCAG contrast, tap-target, dark luminance, and offscreen loop scan (`verify-motion.mjs --audit-dom`). | **Read-only** |
+| `craft critique` | Invoke independent read-only `craft-critic` subagent (`agents/craft-critic.md`) against live screenshots & `report.html` → `VERDICT: SHIP \| POLISH \| REWRITE`. | **Read-only** |
+| `craft learn` | Distill repeated user taste/motion corrections directly into `DESIGN.md` and token rules. | Updates `DESIGN.md` on confirmation |
 
 ---
 
-## 2. Motion Decision Gate (Run In Order Before Coding)
+## 2. Hard Enforcement Mechanisms
+
+1. **Automatic `PostToolUse` Hook (`hooks/post_edit_audit.mjs`)**: In Antigravity (`hooks.json`) and Claude Code (`hooks/hooks.json`), EVERY edit to `.vue`, `.tsx`, `.jsx`, `.css`, `.scss`, or `.html` is immediately checked against 24 deterministic craft rules (raw `#hex`, Tailwind magic `p-[13px]`/`text-[#333]`, `z-[9999]`, missing `<button type>`, unlabeled icon buttons, `transition: all`, `scale(0)`, ungated hover motion, `bounce > 0` on non-drag, layout `@keyframes`, `AnimatePresence mode="wait"`, missing `prefers-reduced-motion`). Violations are injected straight back into the turn.
+2. **Independent Read-Only Visual Critic (`agents/craft-critic.md`)**: Audits captured screenshots, `report.html`, and source diffs to issue `VERDICT: SHIP | POLISH | REWRITE`. Explicitly flags cheap hand-rolled imitations where a real OSS library should have been used. After a `REWRITE` veto, a fresh `craft-critic` pass MUST inspect post-fix screenshots (never self-approve). Without subagent support, mark `MODE: DEGRADED` and require explicit human sign-off on `report.html`.
+
+---
+
+## 3. Motion Decision Gate
 
 1. **Frequency gate**:
-   - **100+ times/day** (keyboard shortcuts, command palette, typing) → **Zero animation.**
-   - **Tens of times/day** (row hover, tab body switch) → Instant or `<= 150ms` opacity/color wash only. Tab *indicator* may glide.
-   - **Occasional** (modals, drawers, toasts, expandable panels, lightboxes) → Standard motion (`150–360ms`, sheets up to `450ms`).
-   - **Rare / first-time** (empty states, onboarding, success confirmation, file drag-drop) → Expressive spring & delight budget.
+   - **100+ times/day** (keyboard shortcuts, `cmdk` command palette, typing) → **Zero or `<= 120ms` opacity-only motion.**
+   - **Tens of times/day** (row hover, tab body switch) → Instant or `<= 150ms` wash; tab *indicator* glides with spring physics.
+   - **Occasional** (Vaul drawers, modals, Sonner toasts, disclosures, lightboxes, steppers) → Standard authored motion (`150–360ms`, bottom sheets `450ms`).
+   - **Rare / high-impact** (onboarding tours, empty states, file dropzone, pricing odometer, AI hero shaders) → Full open-source tactile delight budget.
 2. **Purpose gate**: Name it in one term (`Feedback`, `Spatial continuity`, `State indication`, `Prevent teleport`, `Explanation`, `Delight`). No clear purpose = delete the animation.
-3. **Tool ladder (cheapest tool that carries the physics)**: CSS transition → CSS `@starting-style` / `clip-path` → WAAPI (`el.animate()`) → `motion` / `motion-v` (real springs, shared `layoutId`, `popLayout`, velocity gestures).
+3. **Library-first rule**: For drawers (`vaul`/`vaul-vue`), toasts (`sonner`/`vue-sonner`), counters (`@number-flow/*`), animated icons (`pqoqubbw/icons`), command menus (`cmdk`), drag/sort (`@dnd-kit/core`, `@formkit/drag-and-drop`, `diceui`), micro-interactions (`motion-primitives`, `smoothui`, `inspira-ui`, `kokonutui`, `coss`, `magicui`, `kibo-ui`), smooth scroll (`lenis`), tours (`driver.js`), and shaders (`@paper-design/shaders`, `cobe`, `rive`) — **install & re-skin the real MIT/Apache-2.0 library instead of hand-writing a stiff imitation**.
 
 ---
 
-## 3. Mandatory 6-Step Execution Loop
+## 4. Mandatory 6-Step Execution Loop
 
-1. **Pre-Flight Audit**: Inspect target files, `package.json`, `DESIGN.md`, test contracts, and current rendered screenshots. Name every flat, cluttered, duplicated, or broken detail before writing code.
-2. **4-Line Motion Thesis** (before coding): **Focal moment** (1–2 authored touches) · **Continuity** (`layoutId` / spatial direction) · **Feedback** (press, switch, copy/confirm, drag-drop) · **Stillness & Budget** (what stays still, GPU-only properties, offscreen pause, reduced motion).
-3. **Implement Cleanly**: Follow exact recipes in `references/`. Use semantic design tokens (`var(--*)`) — never scatter raw `#hex`, `rgb()`, magic `ms`, or `cubic-bezier()` inside component stylesheets.
+1. **Pre-Flight Audit**: Read `DESIGN.md` (or run `craft init`), inspect `package.json`, existing components, and current rendered screenshots. Name every flat, cramped, or cheap detail.
+2. **OSS Stack Selection & 4-Line Motion Thesis**:
+   ```bash
+   node <path-to-craft-ui>/scripts/recommend-motion.mjs --need <categories> <project-dir>
+   ```
+   State the 4-line Motion Thesis: **OSS Primitives Chosen** · **Focal Moment** (1–2 signature touches) · **Continuity & Feedback** · **Stillness & GPU/A11y Budget**.
+3. **Pull, Re-Skin & Implement**: Install or pull components via CLI, strip third-party demo neon/hardcoded colors, lock 100% of surfaces/radii/durations/springs to `DESIGN.md`, and verify all 8 interactive states.
 4. **Mechanical Craft Audit & Build**:
    ```bash
    node <path-to-craft-ui>/scripts/audit-ui-craft.mjs --check-skill <changed-files-or-dirs>
    ```
-   Then run the host project's unit tests, typecheck, and production build.
-5. **Live Browser, 0.1x Slow-Mo & Interruption Verification**:
-   Run [scripts/verify-motion.mjs](scripts/verify-motion.mjs) against the live dev server (Desktop Light/Dark `1280×800`, Mobile Reduced-Motion `390×844`, `0.1x` slow-mo frames, numeric mid-flight interruption reversal, offscreen infinite-loop budget, zero console/page errors, zero horizontal overflow).
-6. **Ruthless "Ugly = Rewrite" Gate**:
-   Visually inspect EVERY captured PNG against the rubric in [references/browser-verification.md](references/browser-verification.md). **If any screen looks flat, cramped, AI-templated, or stiff in motion — discard that part, rewrite it, rebuild, and re-verify in Chrome.**
-
----
-
-## 4. Before You Finish (Mechanical Checklist)
-
-| Defect | Exact Fix |
-| --- | --- |
-| `transition: all` or `transition-all` | Name exact GPU properties (`transform, opacity`) |
-| `scale(0)` on any container/modal/popover | `scale(0.96–0.98)` + `opacity: 0` (`0.25` only for micro icon morphs) |
-| `ease-in` on UI, or weak bare `ease-out` | Strong ease-out token (`cubic-bezier(0.23, 1, 0.32, 1)`) |
-| `animation:` on `:hover` / `.active` / `.open` | Interruptible CSS transition or spring |
-| `:active` scale without `:not(:disabled)` | `:not(:disabled):active { transform: scale(0.96); }` |
-| Ungated `:hover` transform/scale | Gate inside `@media (hover: hover) and (pointer: fine)` |
-| `whileTap` inside Vue `motion-v` | Use `:while-press` (`whilePress`) in Vue; `whileTap` is React-only |
-| `initial` or `exit` on a `layoutId` / `layout-id` element | Remove them from the shared element so flight does not conflict |
-| `<AnimatePresence mode="wait">` on lists or quick swaps | Use `mode="popLayout"` (parent `position: relative`) |
-| Headless overlay using CSS `transition` without `forceMount` | Use `forceMount` / `force-mount` + `AnimatePresence` or `<Transition>` |
-| Closing overlay still swallowing clicks | Apply `pointer-events: none` immediately on exit |
-| `bounce > 0` outside drag/flick release | Keep `bounce: 0` (use duration + ease-out for opacity/color) |
-| `motion` / `motion-v` without `<MotionConfig reducedMotion="user">` | Wrap root + branch `useReducedMotion()` whenever animating `blur()` |
-| Updating parent `--css-var` during drag | Write `transform` directly on the dragged element or use `MotionValue` |
-| `overflow-x: hidden` on `html`/`body` | Use `overflow-x: clip` so `position: sticky` stays intact |
-| Raw `#hex`, `rgb()`, or magic `ms` in feature CSS | Semantic CSS custom properties owned by `tokens.css` |
-| Infinite/RAF loop still running offscreen | Gate with `IntersectionObserver` + full cleanup on unmount |
+   Run project unit tests, typecheck, and production build.
+5. **Live Chrome + 0.1x CSS/JS Slow-Mo + WCAG + Interruption Verification**:
+   ```bash
+   node <path-to-craft-ui>/scripts/verify-motion.mjs \
+     --url http://127.0.0.1:5173/ \
+     --out /tmp/craft-ui-review \
+     --wait-for '[data-testid="app-ready"]' \
+     --click '<trigger>' --interrupt-click '<reverse>' --track '<moving-el>' \
+     --expect-dark
+   ```
+   Inspect `<out>/report.html` and every captured PNG (`01-desktop-light.png`, `02-desktop-dark.png`, `03-mobile-reduced.png`, `motion-00..03`).
+6. **Ruthless `craft-critic` ("Ugly = Rewrite") Gate**:
+   Review live evidence against [references/browser-verification.md](references/browser-verification.md) via `craft-critic`. **If any screen feels flat, cheap, hand-hacked, or stiff — throw that part away, pull the right open-source primitive, re-skin it cleanly, rebuild, and re-verify in Chrome.**

@@ -5,7 +5,7 @@
     {
       "name": "craft-ui",
       "source": "./",
-      "description": "Opinionated UI, UX, and physical motion engineering skill with zero-dep craft linter and Playwright 0.1x slow-mo & interruption verifier."
+      "description": "Library-first UI, UX, and physical motion engineering suite for React, Vue 3, and CSS/Tailwind: 34 GitHub-verified MIT/Apache-2.0 HCI & motion libraries, recommend-motion router, PostToolUse lint hook, read-only craft-critic subagent, DESIGN.md scanner, and Playwright 0.1x CSS/JS slow-mo + WCAG verifier."
     }
   ]
 }

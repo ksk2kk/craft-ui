@@ -58,6 +58,8 @@
     --ui-line-strong: rgba(255, 255, 255, 0.16);
     --ui-accent: #5294ff;
     --ui-accent-hover: #70a7ff;
+    --ui-success: #4ade80;
+    --ui-danger: #f87171;
     --ui-shadow-xs: inset 0 1px 0 rgba(255, 255, 255, 0.06);
     --ui-shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.06);
     --ui-shadow-float: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 18px 40px -12px rgba(0, 0, 0, 0.65);

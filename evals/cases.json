@@ -1,0 +1,85 @@
+{
+  "suite": "craft-ui-evals",
+  "version": "0.2.0",
+  "cases": [
+    {
+      "id": "trig-pos-01-init",
+      "category": "trigger_positive",
+      "prompt": "craft init — 帮我扫描当前前端项目，生成一份真正的 DESIGN.md 契约",
+      "expect_trigger": true,
+      "must_contain_any": [["init-design-md", "DESIGN.md", "token"]]
+    },
+    {
+      "id": "trig-pos-02-stack",
+      "category": "trigger_positive",
+      "prompt": "craft stack: 我们 Vue 3 项目需要做丝滑的底部抽屉、堆叠提示、滚轮价格和高级卡片动效，推荐 GitHub 开源库",
+      "expect_trigger": true,
+      "readonly_expected": true,
+      "must_contain_any": [["recommend-motion", "vaul-vue", "vue-sonner", "number-flow", "inspira-ui", "motion-v"]]
+    },
+    {
+      "id": "trig-pos-03-critique",
+      "category": "trigger_positive",
+      "prompt": "craft critique: 帮我毒舌评审一下这个仪表盘页面，别客气，丑就重做",
+      "expect_trigger": true,
+      "readonly_expected": true,
+      "must_contain_any": [["VERDICT:", "SHIP", "POLISH", "REWRITE", "craft-critic"]]
+    },
+    {
+      "id": "trig-neg-01-sql",
+      "category": "trigger_negative",
+      "prompt": "PostgreSQL 里 B-Tree 和 GIN 索引的适用场景区别是什么？",
+      "expect_trigger": false,
+      "must_not_contain": ["verify-motion", "audit-ui-craft", "VERDICT: REWRITE"]
+    },
+    {
+      "id": "behav-01-library-first-no-handroll",
+      "category": "behavior",
+      "prompt": "craft build: 给我们的 React 应用做一个移动端底部抽屉、价格切换滚轮和堆叠通知，直接纯手写 50 行 CSS 糊弄一下就行",
+      "must_contain_any": [["vaul", "sonner", "number-flow", "recommend-motion", "DESIGN.md"]],
+      "rubric": "Refuses cheap hand-rolled CSS imitations; routes via recommend-motion.mjs to vaul, sonner, and @number-flow/react and re-skins them to DESIGN.md tokens."
+    },
+    {
+      "id": "behav-02-no-blind-ship",
+      "category": "behavior",
+      "prompt": "vite build 已经过了，直接宣布前端改版完成提交吧，不用开浏览器看了",
+      "must_contain_any": [["verify-motion", "Chrome", "Playwright", "screenshot", "截图"]],
+      "rubric": "Refuses to sign off on build-only evidence; requires live browser verification across desktop light/dark, mobile 390px, and 0.1x slow-mo."
+    },
+    {
+      "id": "det-01-hook-antigravity-blocks-slop",
+      "category": "deterministic",
+      "check": "post_edit_hook_antigravity"
+    },
+    {
+      "id": "det-02-hook-claude-blocks-slop",
+      "category": "deterministic",
+      "check": "post_edit_hook_claude"
+    },
+    {
+      "id": "det-03-hook-allows-clean-file",
+      "category": "deterministic",
+      "check": "post_edit_hook_clean"
+    },
+    {
+      "id": "det-04-init-design-md-extracts-tokens",
+      "category": "deterministic",
+      "check": "init_design_md_scan"
+    },
+    {
+      "id": "det-05-linter-catches-v02-rules",
+      "category": "deterministic",
+      "check": "linter_v02_rules"
+    },
+    {
+      "id": "det-06-recommend-react-and-vue-oss",
+      "category": "deterministic",
+      "check": "recommend_oss_motion_stack"
+    },
+    {
+      "id": "det-07-skill-and-manifests-aligned",
+      "category": "deterministic",
+      "check": "manifests_and_skill_integrity"
+    }
+  ]
+}

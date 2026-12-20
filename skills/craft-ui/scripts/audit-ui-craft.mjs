@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Universal zero-dependency deterministic UI, motion & skill-integrity linter.
+// Universal zero-dependency deterministic UI, design-system, a11y & motion linter (v0.2.0).
 // Supports CSS, SCSS, HTML, Vue 3 (reka-ui / motion-v), React TSX/JSX (Radix / motion), and optional JSON UI copy.
 // Exits 1 on craft violations, 2 on invalid CLI usage or missing paths.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
@@ -17,6 +17,9 @@ const WILL_CHANGE_ALL_RE = /\bwill-change\s*:\s*all\b/g
 const LAYOUT_PROP_NAME_RE = /(?<![a-zA-Z0-9_-])(?:top|left|right|bottom|margin|padding|width|height)(?![a-zA-Z0-9_-])/
 const OVERFLOW_HIDDEN_ROOT_RE = /(?:^|[,\s])(?:html|body)\b[^{]*\{[^}]*overflow-x\s*:\s*hidden/g
 const UI_FORBIDDEN_PUNCT_RE = /[（）()「」“”]/
+const TW_ARBITRARY_MAGIC_RE =
+  /\b(?:p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|space-x|space-y|rounded|duration|delay|text|bg|border|z)-\[(?!var\(|calc\(|min\(|max\(|clamp\()([^\]]+)\]/g
+const ABSURD_Z_CSS_RE = /\bz-index\s*:\s*(\d{4,})\b/g
 
 function lineOf(text, index) {
   return text.slice(0, index).split('\n').length
@@ -60,7 +63,7 @@ function extractRootTemplate(raw) {
   return { content: raw.slice(start, closeIdx), offset: start }
 }
 
-// Quote-and-brace-aware opening tag scanner for Vue templates and React JSX/TSX.
+// Quote-and-brace-aware opening tag scanner for Vue templates, HTML, and React JSX/TSX.
 function scanOpeningTags(source, tagNameRe, trackBraces = false) {
   const results = []
   let i = 0
@@ -90,7 +93,7 @@ function scanOpeningTags(source, tagNameRe, trackBraces = false) {
       j += 1
     }
     if (j < source.length) {
-      results.push({ tagName: nameMatch[1], text: source.slice(lt, j + 1), index: lt })
+      results.push({ tagName: nameMatch[1], text: source.slice(lt, j + 1), index: lt, end: j + 1 })
       i = j + 1
     } else {
       break
@@ -130,7 +133,9 @@ export function auditSource(rel, raw, options = {}) {
   } else if (rel.endsWith('.tsx') || rel.endsWith('.jsx')) {
     auditReactJsx(raw, add)
   } else if (rel.endsWith('.html')) {
-    auditMarkupUtilities(stripHtmlComments(raw), raw, 0, add, true)
+    const cleanHtml = stripHtmlComments(raw)
+    auditMarkupUtilities(cleanHtml, raw, 0, add, true)
+    auditButtonAccessibility(cleanHtml, raw, 0, false, add)
     for (const block of raw.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)) {
       const startLine = lineOf(raw, block.index + block[0].indexOf(block[1]))
       auditCss(block[1], startLine, isTokenOwner, add)
@@ -142,6 +147,19 @@ export function auditSource(rel, raw, options = {}) {
   }
 
   return violations
+}
+
+function isSuspiciousTailwindArbitrary(fullMatch, inner) {
+  const val = inner.trim()
+  if (/^#(?:[0-9a-fA-F]{3,8})$/.test(val) || /^rgba?\(/i.test(val)) return true
+  if (fullMatch.startsWith('z-') && /^\d{4,}$/.test(val)) return true
+  if (/^(?:p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|space-[xy]|rounded)-/.test(fullMatch)) {
+    return /^\d+(?:\.\d+)?px$/.test(val)
+  }
+  if (/^(?:duration|delay)-/.test(fullMatch)) {
+    return /^\d+(?:\.\d+)?m?s$/.test(val)
+  }
+  return false
 }
 
 function auditMarkupUtilities(cleanMarkup, raw, offset, add, checkStaticInlineStyle) {
@@ -169,6 +187,40 @@ function auditMarkupUtilities(cleanMarkup, raw, offset, add, checkStaticInlineSt
     const before = cleanMarkup.slice(Math.max(0, m.index - 24), m.index)
     if (!/(?:enabled:|not-disabled:)$/.test(before)) {
       add(lineOf(raw, offset + m.index), 'active-scale-no-disabled', `${m[0]} must exclude disabled state`)
+    }
+  }
+  for (const m of cleanMarkup.matchAll(TW_ARBITRARY_MAGIC_RE)) {
+    if (isSuspiciousTailwindArbitrary(m[0], m[1])) {
+      const rule = m[0].startsWith('z-') ? 'z-index-chaos' : 'tailwind-arbitrary-magic'
+      add(lineOf(raw, offset + m.index), rule, `${m[0]} bypasses design tokens; use scale or var(--*)`)
+    }
+  }
+}
+
+// Checks native <button> / <motion.button> for explicit type= and accessible labels on icon-only buttons.
+function auditButtonAccessibility(cleanMarkup, raw, offset, trackBraces, add) {
+  for (const tag of scanOpeningTags(cleanMarkup, /^(?:button|motion\.button)$/, trackBraces)) {
+    const ln = lineOf(raw, offset + tag.index)
+    const hasType = /\b:?type\s*=/.test(tag.text) || /\.\.\.props\b/.test(tag.text)
+    if (!hasType) {
+      add(ln, 'button-missing-type', `<${tag.tagName}> missing explicit type="button" | "submit" | "reset"`)
+    }
+    if (tag.text.endsWith('/>')) continue
+    const closeToken = `</${tag.tagName}>`
+    const closeIdx = cleanMarkup.indexOf(closeToken, tag.end)
+    if (closeIdx < 0) continue
+    const inner = cleanMarkup.slice(tag.end, closeIdx).trim()
+    if (!inner) continue
+    // Detect icon-only buttons: contains <svg> or PascalCase icon tag, and zero text/expressions outside tags.
+    const hasIcon = /<(?:svg|[A-Z][A-Za-z0-9]*(?:Icon)?)\b/.test(inner)
+    const textOnly = inner
+      .replace(/<svg\b[\s\S]*?<\/svg>/gi, '')
+      .replace(/<[^>]+>/g, '')
+      .trim()
+    const hasAccessibleName = /\b:?aria-label(?:ledby)?\s*=|\b:?title\s*=/.test(tag.text)
+    const hasSlot = /<slot\b|\{children\}/.test(inner)
+    if (hasIcon && !textOnly && !hasSlot && !hasAccessibleName) {
+      add(ln, 'icon-button-no-label', `Icon-only <${tag.tagName}> requires aria-label or title for screen readers`)
     }
   }
 }
@@ -202,8 +254,8 @@ function auditMotionTags(cleanMarkup, raw, offset, isVue, add) {
       add(ln, 'animate-presence-wait', 'AnimatePresence mode="wait" stalls quick swaps; prefer mode="popLayout"')
     }
     if (isVue && isWait) {
-      const closeIdx = cleanMarkup.indexOf('</AnimatePresence>', ap.index + ap.text.length)
-      if (closeIdx > ap.index && /\bv-for\s*=/.test(cleanMarkup.slice(ap.index + ap.text.length, closeIdx))) {
+      const closeIdx = cleanMarkup.indexOf('</AnimatePresence>', ap.end)
+      if (closeIdx > ap.index && /\bv-for\s*=/.test(cleanMarkup.slice(ap.end, closeIdx))) {
         add(ln, 'animate-presence-vfor-wait', '<AnimatePresence mode="wait"> cannot wrap v-for in motion-v; use mode="popLayout"')
       }
     }
@@ -215,6 +267,7 @@ function auditVueTemplate(raw, add) {
   if (!root) return
   const tpl = stripHtmlComments(root.content)
   auditMarkupUtilities(tpl, raw, root.offset, add, true)
+  auditButtonAccessibility(tpl, raw, root.offset, false, add)
   for (const m of tpl.matchAll(/:?while-?tap\b|\bwhileTap\b/g)) {
     add(lineOf(raw, root.offset + m.index), 'vue-motion-while-tap', 'Use :while-press (whilePress) in Vue motion-v, not whileTap')
   }
@@ -224,6 +277,7 @@ function auditVueTemplate(raw, add) {
 function auditReactJsx(raw, add) {
   const clean = stripJsComments(raw)
   auditMarkupUtilities(clean, raw, 0, add, false)
+  auditButtonAccessibility(clean, raw, 0, true, add)
   auditMotionTags(clean, raw, 0, false, add)
   auditScriptMotion(raw, false, add)
 }
@@ -238,10 +292,9 @@ function auditScriptMotion(raw, isVue, add) {
     : [{ code: stripJsComments(raw), offset: 0 }]
 
   for (const { code, offset } of blocks) {
-    // Skip lines already reported by JSX tag scanner in TSX/JSX by checking motion-tag spans only once
     const motionTagSpans = isVue
       ? []
-      : scanOpeningTags(code, /^(?:motion\.[A-Za-z0-9_-]+|Motion)$/, true).map((t) => [t.index, t.index + t.text.length])
+      : scanOpeningTags(code, /^(?:motion\.[A-Za-z0-9_-]+|Motion)$/, true).map((t) => [t.index, t.end])
     const insideMotionTag = (idx) => motionTagSpans.some(([s, e]) => idx >= s && idx < e)
 
     for (const m of code.matchAll(/\bbounce\s*:\s*([0-9]*\.?[0-9]+)/g)) {
@@ -284,6 +337,27 @@ function stripVarCalls(str) {
   return cur
 }
 
+function auditKeyframeBlocks(clean, startLine, add) {
+  const kfRe = /@keyframes\s+[A-Za-z0-9_-]+\s*\{/g
+  for (const km of clean.matchAll(kfRe)) {
+    let depth = 1
+    let j = km.index + km[0].length
+    while (j < clean.length && depth > 0) {
+      if (clean[j] === '{') depth += 1
+      else if (clean[j] === '}') depth -= 1
+      j += 1
+    }
+    const body = clean.slice(km.index + km[0].length, j - 1)
+    for (const lm of body.matchAll(/(?<![a-zA-Z0-9_-])(width|height|top|left|right|bottom|margin|padding)\s*:/g)) {
+      add(
+        startLine + lineOf(clean, km.index + km[0].length + lm.index) - 1,
+        'non-composited-keyframe',
+        `@keyframes animates layout property "${lm[1]}"; use transform/opacity/clip-path`,
+      )
+    }
+  }
+}
+
 function auditCss(cssText, startLine, isTokenOwner, add) {
   const clean = stripCssComments(cssText)
   const lines = clean.split('\n')
@@ -291,6 +365,10 @@ function auditCss(cssText, startLine, isTokenOwner, add) {
   for (const m of clean.matchAll(OVERFLOW_HIDDEN_ROOT_RE)) {
     add(startLine + lineOf(clean, m.index) - 1, 'overflow-x-hidden-root', 'Use overflow-x: clip on html/body so sticky works')
   }
+  for (const m of clean.matchAll(ABSURD_Z_CSS_RE)) {
+    add(startLine + lineOf(clean, m.index) - 1, 'z-index-chaos', `z-index: ${m[1]} escalates layer wars; use a structured token scale`)
+  }
+  auditKeyframeBlocks(clean, startLine, add)
 
   for (const dm of clean.matchAll(/\b(transition|transition-property|animation|animation-name)\s*:\s*([^;{}]+)[;}]/g)) {
     const prop = dm[1]

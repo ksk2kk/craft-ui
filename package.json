@@ -1,7 +1,7 @@
 {
   "name": "craft-ui",
-  "version": "0.1.0",
-  "description": "Opinionated UI, UX, and physical motion engineering skill + zero-dependency deterministic linter + Playwright 0.1x slow-mo verifier for React, Vue 3, and CSS/Tailwind.",
+  "version": "0.2.0",
+  "description": "Library-first UI, UX, and physical motion engineering suite for React, Vue 3, and CSS/Tailwind: 34 GitHub-verified MIT/Apache-2.0 HCI & motion libraries, recommend-motion router, PostToolUse lint hook, read-only craft-critic subagent, DESIGN.md scanner, and Playwright 0.1x CSS/JS slow-mo + WCAG verifier.",
   "type": "module",
   "license": "MIT",
   "author": "ksk2kk",
@@ -14,17 +14,22 @@
   },
   "bin": {
     "craft-ui-audit": "./skills/craft-ui/scripts/audit-ui-craft.mjs",
+    "craft-ui-init": "./skills/craft-ui/scripts/init-design-md.mjs",
+    "craft-ui-recommend": "./skills/craft-ui/scripts/recommend-motion.mjs",
     "craft-ui-verify": "./skills/craft-ui/scripts/verify-motion.mjs"
   },
   "scripts": {
     "test": "node --test skills/craft-ui/scripts/audit-ui-craft.test.mjs",
-    "check:skill": "node skills/craft-ui/scripts/audit-ui-craft.mjs --check-skill templates/tokens.css"
+    "eval": "node evals/run_evals.mjs",
+    "check:skill": "node skills/craft-ui/scripts/audit-ui-craft.mjs --check-skill templates/tokens.css",
+    "check:registry": "node skills/craft-ui/scripts/recommend-motion.mjs --verify-registry"
   },
   "keywords": [
     "agent-skills",
     "design-engineering",
     "ui-craft",
     "motion",
+    "hci",
     "playwright",
     "vue",
     "react",
