@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// Universal Playwright live browser verifier (v0.2.0):
+// Universal Playwright live browser verifier (v0.2.1):
 // Desktop Light/Dark + luminance check, Mobile 390x844 reduced-motion pass, CSS+JS 0.1x slow-mo filmstrip,
-// numeric mid-flight interruption test, drag proximity capture, real DOM WCAG contrast & tap-target scan,
-// offscreen infinite-loop detector, authenticated --storage-state support, and single-page report.html.
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+// numeric mid-flight interruption test, drag proximity capture, real DOM WCAG contrast + 44px ::before-aware
+// mobile tap-target & scrolled sticky-header overlap audit, offscreen infinite-loop detector, and report.html.
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const opts = {
     url: '',
     out: '/tmp/craft-ui-review',
@@ -23,6 +24,8 @@ function parseArgs(argv) {
     playwrightFrom: '',
     extraHeaders: {},
     durationMs: 240,
+    settleMs: 1200,
+    minTapTarget: 44,
     expectDark: false,
     slowJs: true,
     auditDom: true,
@@ -43,6 +46,8 @@ function parseArgs(argv) {
     else if (a === '--storage-state') opts.storageState = argv[++i] || ''
     else if (a === '--playwright-from') opts.playwrightFrom = argv[++i] || ''
     else if (a === '--duration-ms') opts.durationMs = Math.max(80, Number(argv[++i]) || 240)
+    else if (a === '--settle-ms') opts.settleMs = Math.max(200, Number(argv[++i]) || 1200)
+    else if (a === '--min-tap-target') opts.minTapTarget = Math.max(24, Number(argv[++i]) || 44)
     else if (a === '--expect-dark') opts.expectDark = true
     else if (a === '--no-slow-js') opts.slowJs = false
     else if (a === '--no-audit-dom') opts.auditDom = false
@@ -113,8 +118,10 @@ function distXY(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y)
 }
 
-async function waitAnimationsSettled(page, maxMs = 1200) {
+async function waitAnimationsSettled(page, maxMs = 1200, trackSelector = '') {
   const deadline = Date.now() + maxMs
+  let prevPos = null
+  let stableSamples = 0
   while (Date.now() < deadline) {
     const running = await page.evaluate(() =>
       document.getAnimations().some((a) => {
@@ -123,8 +130,22 @@ async function waitAnimationsSettled(page, maxMs = 1200) {
         return timing && timing.iterations !== Infinity
       }),
     )
-    if (!running) break
-    await page.waitForTimeout(40)
+    if (running) {
+      stableSamples = 0
+      prevPos = null
+      await page.waitForTimeout(45)
+      continue
+    }
+    if (!trackSelector) break
+    const curPos = await readTrackPosSafe(page, trackSelector)
+    if (curPos && prevPos && distXY(curPos, prevPos) <= 0.05 && curPos.transform === prevPos.transform) {
+      stableSamples += 1
+      if (stableSamples >= 2) break
+    } else {
+      stableSamples = 0
+    }
+    prevPos = curPos
+    await page.waitForTimeout(45)
   }
 }
 
@@ -193,8 +214,8 @@ async function scrollAndMeasureOffscreen(page, containerSel) {
 }
 
 // Evaluates real DOM WCAG 2.1 text contrast and (on mobile) interactive tap-target ergonomics.
-async function runDomContrastAndTargetAudit(page, checkTapTargets) {
-  return page.evaluate((doTargets) => {
+async function runDomContrastAndTargetAudit(page, checkTapTargets, minTapTarget = 44) {
+  return page.evaluate(({ doTargets, minPx }) => {
     const parseRgba = (str) => {
       const m = String(str || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/)
       if (!m) return null
@@ -318,18 +339,76 @@ async function runDomContrastAndTargetAudit(page, checkTapTargets) {
         if (st.display === 'none' || st.visibility === 'hidden') continue
         const r = el.getBoundingClientRect()
         if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > window.innerHeight) continue
-        if (r.width < 32 || r.height < 32) {
+        // Account for Apple HIG ::before / ::after invisible hit-target expanders (e.g. inset: -4px 0).
+        let effW = r.width
+        let effH = r.height
+        for (const pseudo of ['::before', '::after']) {
+          const pst = getComputedStyle(el, pseudo)
+          if (pst.content && pst.content !== 'none' && pst.position === 'absolute' && pst.pointerEvents !== 'none') {
+            const pw = parseFloat(pst.width) || 0
+            const ph = parseFloat(pst.height) || 0
+            if (pw > effW) effW = pw
+            if (ph > effH) effH = ph
+          }
+        }
+        if (effW < minPx || effH < minPx) {
           tapTargetIssues.push({
             tag: el.tagName.toLowerCase(),
             label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 32),
-            w: Math.round(r.width),
-            h: Math.round(r.height),
+            w: Math.round(effW),
+            h: Math.round(effH),
+            min: minPx,
           })
         }
       }
     }
     return { contrastIssues, tapTargetIssues }
-  }, checkTapTargets)
+  }, { doTargets: checkTapTargets, minPx: minTapTarget })
+}
+
+async function auditMobileStickyOverlap(page) {
+  const scrollable = await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight + 80)
+  if (!scrollable) return []
+  await page.evaluate(() => window.scrollTo({ top: 160, behavior: 'instant' }))
+  await page.waitForTimeout(120)
+  const overlaps = await page.evaluate(() => {
+    const bars = []
+    for (const el of document.querySelectorAll('header, nav, div, section')) {
+      const st = getComputedStyle(el)
+      if (st.position !== 'sticky' && st.position !== 'fixed') continue
+      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) < 0.2) continue
+      const r = el.getBoundingClientRect()
+      if (r.top < -2 || r.top > window.innerHeight * 0.45) continue
+      if (r.height < 24 || r.width < window.innerWidth * 0.45) continue
+      bars.push({
+        el,
+        label: (el.className && typeof el.className === 'string' ? el.className.split(/\s+/).slice(0, 2).join('.') : el.tagName.toLowerCase()),
+        top: r.top,
+        bottom: r.bottom,
+        left: r.left,
+        right: r.right,
+      })
+    }
+    bars.sort((a, b) => a.top - b.top)
+    const issues = []
+    for (let i = 0; i < bars.length; i++) {
+      for (let j = i + 1; j < bars.length; j++) {
+        if (bars[i].el.contains(bars[j].el) || bars[j].el.contains(bars[i].el)) continue
+        const overlapX = Math.min(bars[i].right, bars[j].right) - Math.max(bars[i].left, bars[j].left)
+        const overlapPx = bars[i].bottom - bars[j].top
+        if (overlapX > 1.5 && overlapPx > 1.5) {
+          issues.push({
+            upper: bars[i].label,
+            lower: bars[j].label,
+            overlapPx: Number(overlapPx.toFixed(1)),
+          })
+        }
+      }
+    }
+    return issues
+  })
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+  return overlaps
 }
 
 async function measureBgLuminance(page, rootSel) {
@@ -378,10 +457,13 @@ function writeHtmlReport(outDir, report, shots) {
         .map((c) => `<li><code>${escapeHtml(c.tag)}</code> "${escapeHtml(c.text)}" — contrast <b>${c.ratio}:1</b> (min ${c.minReq}:1)</li>`)
         .join('')
       const tRows = (d.tapTargetIssues || [])
-        .map((t) => `<li><code>${escapeHtml(t.tag)}</code> "${escapeHtml(t.label)}" — <b>${t.w}×${t.h}px</b> (&lt; 32px)</li>`)
+        .map((t) => `<li><code>${escapeHtml(t.tag)}</code> "${escapeHtml(t.label)}" — <b>${t.w}×${t.h}px</b> (&lt; ${t.min || 44}px)</li>`)
         .join('')
-      if (!cRows && !tRows) return `<p class="muted">${escapeHtml(k)}: 0 contrast/tap-target issues</p>`
-      return `<h4>${escapeHtml(k)}</h4><ul>${cRows}${tRows}</ul>`
+      const sRows = (d.stickyOverlapIssues || [])
+        .map((s) => `<li>sticky overlap: <code>${escapeHtml(s.upper)}</code> clips <code>${escapeHtml(s.lower)}</code> by <b>${s.overlapPx}px</b></li>`)
+        .join('')
+      if (!cRows && !tRows && !sRows) return `<p class="muted">${escapeHtml(k)}: 0 contrast/tap-target/sticky issues</p>`
+      return `<h4>${escapeHtml(k)}</h4><ul>${cRows}${tRows}${sRows}</ul>`
     })
     .join('\n')
 
@@ -434,7 +516,8 @@ async function main() {
     console.error(
       'Usage: node verify-motion.mjs --url <http://...> [--out <dir>] [--wait-for <sel>] [--root <sel>] ' +
         '[--click <sel>] [--interrupt-click <sel>] [--track <sel>] [--drag-from <sel> --drag-to <sel>] ' +
-        '[--storage-state <file>] [--header <k:v>] [--duration-ms 240] [--expect-dark] [--fail-on-dom-audit] [--playwright-from <dir>]',
+        '[--storage-state <file>] [--header <k:v>] [--duration-ms 240] [--settle-ms 1200] [--min-tap-target 44] ' +
+        '[--expect-dark] [--fail-on-dom-audit] [--playwright-from <dir>]',
     )
     process.exit(2)
   }
@@ -521,7 +604,7 @@ async function main() {
       shots.push({ label: '0.1x Slow-Mo · 65%', file: 'motion-02-slow-65.png' })
       await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 })
       if (opts.slowJs) await page.evaluate(() => { window.__craftTimeScale = 1 })
-      await waitAnimationsSettled(page, 1200)
+      await waitAnimationsSettled(page, opts.settleMs, opts.track)
       await page.screenshot({ path: resolve(opts.out, 'motion-03-settled.png') })
       shots.push({ label: '0.1x Slow-Mo · 100% Settled', file: 'motion-03-settled.png' })
       report.slowMoCaptured = true
@@ -530,14 +613,14 @@ async function main() {
 
       if (opts.interruptClick) {
         await page.locator(opts.interruptClick).first().click()
-        await waitAnimationsSettled(page, 1200)
+        await waitAnimationsSettled(page, opts.settleMs, opts.track)
 
         const startPos = opts.track ? await readTrackPosSafe(page, opts.track) : before
         await page.locator(opts.click).first().click()
         await page.waitForTimeout(Math.max(45, Math.round(opts.durationMs * 0.28)))
         const midPos = opts.track ? await readTrackPosSafe(page, opts.track) : null
         await page.locator(opts.interruptClick).first().click()
-        await waitAnimationsSettled(page, 1200)
+        await waitAnimationsSettled(page, opts.settleMs, opts.track)
         const afterPos = opts.track ? await readTrackPosSafe(page, opts.track) : null
 
         const totalDist = startPos && target ? distXY(startPos, target) : 0
@@ -630,7 +713,9 @@ async function main() {
       ok: document.documentElement.scrollWidth <= window.innerWidth,
     }))
     if (opts.auditDom) {
-      report.domAudit.mobile = await runDomContrastAndTargetAudit(mobPage, true)
+      const mobAudit = await runDomContrastAndTargetAudit(mobPage, true, opts.minTapTarget)
+      const stickyOverlapIssues = await auditMobileStickyOverlap(mobPage)
+      report.domAudit.mobile = { ...mobAudit, stickyOverlapIssues }
     }
     report.reducedMotionOk = mediaReduced
     await mobPage.screenshot({ path: resolve(opts.out, '03-mobile-reduced.png') })
@@ -648,6 +733,7 @@ async function main() {
     (report.domAudit.desktopDark?.contrastIssues?.length || 0) +
     (report.domAudit.mobile?.contrastIssues?.length || 0)
   const domTapFails = report.domAudit.mobile?.tapTargetIssues?.length || 0
+  const domStickyFails = report.domAudit.mobile?.stickyOverlapIssues?.length || 0
 
   const failed =
     errors.length > 0 ||
@@ -658,11 +744,25 @@ async function main() {
     !report.reducedMotionOk ||
     report.interruption?.reversedCleanly === false ||
     report.offscreenRunning.length > 0 ||
-    (opts.failOnDomAudit && (domContrastFails > 0 || domTapFails > 0))
+    (opts.failOnDomAudit && (domContrastFails > 0 || domTapFails > 0 || domStickyFails > 0))
   process.exit(failed ? 1 : 0)
 }
 
-main().catch((err) => {
-  console.error(err)
-  process.exit(1)
-})
+function isDirectCliRun() {
+  if (!process.argv[1]) return false
+  const resolved = resolve(process.argv[1])
+  let canonical = resolved
+  try {
+    canonical = realpathSync(resolved)
+  } catch {
+    // Fall back to lexical path if realpath fails.
+  }
+  return import.meta.url === pathToFileURL(canonical).href || import.meta.url === pathToFileURL(resolved).href
+}
+
+if (isDirectCliRun()) {
+  main().catch((err) => {
+    console.error(err)
+    process.exit(1)
+  })
+}

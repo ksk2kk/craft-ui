@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 (2026-12-20)
+
+- **Dogfooding Hardening in `verify-motion.mjs`**:
+  - Raised default mobile tap-target audit floor from `32px` to Apple HIG / WCAG `44px` (`--min-tap-target 44`) while inspecting `::before`/`::after` absolute hit-target expanders so invisible touch expansion passes cleanly without false positives.
+  - Added mobile scrolled sticky-header collision detector (`stickyOverlapIssues`): scrolls mobile viewport by `160px` and fails `--fail-on-dom-audit` if any stacked `position: sticky`/`fixed` bars overlap vertically by `> 1.5px`.
+  - Wired explicit `--settle-ms` CLI flag and upgraded `waitAnimationsSettled()` to wait for consecutive stable `--track` frames so JS `rAF` springs (`motion` / `motion-v`) settle cleanly to `0px` error without flaky early reads.
+
 ## 0.2.0 (2026-12-20)
 
 - **Library-First Architecture & 34-Repo GitHub-Verified Open-Source Motion/HCI Registry**:

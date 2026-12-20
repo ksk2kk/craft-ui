@@ -1,10 +1,13 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { auditSource, checkSkillIntegrity } from './audit-ui-craft.mjs'
 import { recommendLibraries, validateOssRegistry } from './recommend-motion.mjs'
+import { parseArgs as parseVerifyArgs } from './verify-motion.mjs'
 
 const skillDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = resolve(skillDir, '../..')
@@ -215,11 +218,28 @@ export function Bad() {
     assert.ok(vueRepos.has('barvian/number-flow'))
   })
 
-  it('catches nested JSON forbidden punctuation and passes skill integrity check', () => {
+  it('catches nested JSON forbidden punctuation, parses verify-motion flags, and passes skill integrity check', () => {
     const badJson = JSON.stringify({ ui: { nested: { label: '标题（选填）' } } })
     const hits = auditSource('configs/copy.json', badJson)
     assert.equal(hits.length, 1)
     assert.equal(hits[0].rule, 'ui-forbidden-punctuation')
+    const defaults = parseVerifyArgs(['--url', 'http://127.0.0.1:5173'])
+    assert.equal(defaults.minTapTarget, 44)
+    assert.equal(defaults.settleMs, 1200)
+    const custom = parseVerifyArgs(['--url', 'http://127.0.0.1:5173', '--min-tap-target', '48', '--settle-ms', '900'])
+    assert.equal(custom.minTapTarget, 48)
+    assert.equal(custom.settleMs, 900)
+    // Verify npm bin symlink invocation actually enters main() instead of silently exiting 0.
+    const tmp = mkdtempSync(join(tmpdir(), 'craft-ui-bin-'))
+    try {
+      const linkPath = join(tmp, 'craft-ui-verify')
+      symlinkSync(join(skillDir, 'scripts/verify-motion.mjs'), linkPath)
+      const res = spawnSync(process.execPath, [linkPath], { encoding: 'utf8' })
+      assert.equal(res.status, 2)
+      assert.ok((res.stderr || '').includes('Usage: node verify-motion.mjs'))
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
     assert.deepEqual(checkSkillIntegrity(skillDir), [])
   })
 })
