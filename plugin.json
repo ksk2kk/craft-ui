@@ -1,0 +1,10 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "craft-ui",
+  "version": "0.1.0",
+  "description": "Opinionated UI, UX, and physical motion engineering skill for React, Vue 3, and CSS/Tailwind: DESIGN.md token lock, 8 states, zero-dep craft linter, and Playwright 0.1x slow-mo & mid-flight interruption verifier.",
+  "author": {
+    "name": "ksk2kk"
+  },
+  "license": "MIT"
+}

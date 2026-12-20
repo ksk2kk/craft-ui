@@ -1,0 +1,33 @@
+{
+  "name": "craft-ui",
+  "version": "0.1.0",
+  "description": "Opinionated UI, UX, and physical motion engineering skill + zero-dependency deterministic linter + Playwright 0.1x slow-mo verifier for React, Vue 3, and CSS/Tailwind.",
+  "type": "module",
+  "license": "MIT",
+  "author": "ksk2kk",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ksk2kk/craft-ui.git"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "craft-ui-audit": "./skills/craft-ui/scripts/audit-ui-craft.mjs",
+    "craft-ui-verify": "./skills/craft-ui/scripts/verify-motion.mjs"
+  },
+  "scripts": {
+    "test": "node --test skills/craft-ui/scripts/audit-ui-craft.test.mjs",
+    "check:skill": "node skills/craft-ui/scripts/audit-ui-craft.mjs --check-skill templates/tokens.css"
+  },
+  "keywords": [
+    "agent-skills",
+    "design-engineering",
+    "ui-craft",
+    "motion",
+    "playwright",
+    "vue",
+    "react",
+    "tailwind"
+  ]
+}

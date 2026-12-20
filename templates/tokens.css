@@ -1,0 +1,99 @@
+/* Starter design & physical motion tokens for craft-ui */
+
+:root {
+  /* Surfaces & 3-tier ink */
+  --ui-canvas: #f6f7fa;
+  --ui-surface: #ffffff;
+  --ui-surface-subtle: #eef1f6;
+  --ui-elevated: #ffffff;
+  --ui-hover: #e9ecf2;
+  --ui-ink: #0d1220;
+  --ui-ink-2: #4a5162;
+  --ui-ink-3: #6e7587;
+  --ui-on-ink: #ffffff;
+  --ui-line: rgba(13, 18, 32, 0.09);
+  --ui-line-strong: rgba(13, 18, 32, 0.16);
+
+  /* Brand & semantic accents */
+  --ui-accent: #1764ee;
+  --ui-accent-hover: #1352c4;
+  --ui-accent-soft: color-mix(in srgb, var(--ui-accent) 10%, transparent);
+  --ui-focus: var(--ui-accent);
+  --ui-success: #15803d;
+  --ui-danger: #d92d20;
+
+  /* Tactile shadows */
+  --ui-shadow-xs: 0 1px 2px rgba(13, 18, 32, 0.06);
+  --ui-shadow-card: 0 1px 2px rgba(13, 18, 32, 0.04), 0 8px 24px -12px rgba(13, 18, 32, 0.1);
+  --ui-shadow-float: 0 6px 20px -6px rgba(13, 18, 32, 0.16);
+  --ui-rim-top: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --ui-ink-rim: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  /* Motion durations & curves */
+  --ui-dur-instant: 110ms;
+  --ui-dur-fast: 150ms;
+  --ui-dur-base: 240ms;
+  --ui-dur-slow: 360ms;
+  --ui-dur-sheet: 450ms;
+  --ui-dur-hold: 2000ms;
+  --ui-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ui-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ui-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ui-canvas: #0f1116;
+    --ui-surface: #161922;
+    --ui-surface-subtle: #1d2230;
+    --ui-elevated: #23293a;
+    --ui-hover: #262c3d;
+    --ui-ink: #f2f4f8;
+    --ui-ink-2: #b4bccb;
+    --ui-ink-3: #8892a6;
+    --ui-on-ink: #0d1220;
+    --ui-line: rgba(255, 255, 255, 0.09);
+    --ui-line-strong: rgba(255, 255, 255, 0.16);
+    --ui-accent: #5294ff;
+    --ui-accent-hover: #70a7ff;
+    --ui-shadow-xs: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --ui-shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --ui-shadow-float: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 18px 40px -12px rgba(0, 0, 0, 0.65);
+    --ui-rim-top: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    color-scheme: dark;
+  }
+}
+
+html,
+body {
+  overflow-x: clip;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+/* CSP-safe theme switch transition suppression */
+html.ui-no-transitions *,
+html.ui-no-transitions *::before,
+html.ui-no-transitions *::after {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+  *:not(.ui-keep-motion):not([data-keep-motion]),
+  *:not(.ui-keep-motion):not([data-keep-motion])::before,
+  *:not(.ui-keep-motion):not([data-keep-motion])::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

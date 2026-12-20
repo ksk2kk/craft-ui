@@ -1,0 +1,23 @@
+name: UI Craft Audit
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'styles/**'
+  push:
+    branches: [main]
+
+jobs:
+  craft-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run vendored craft-ui deterministic audit
+        run: |
+          node .agents/skills/craft-ui/scripts/audit-ui-craft.mjs \
+            --check-skill \
+            src/

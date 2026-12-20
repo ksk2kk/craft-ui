@@ -1,0 +1,11 @@
+{
+  "name": "craft-ui",
+  "owner": { "name": "ksk2kk" },
+  "plugins": [
+    {
+      "name": "craft-ui",
+      "source": "./",
+      "description": "Opinionated UI, UX, and physical motion engineering skill with zero-dep craft linter and Playwright 0.1x slow-mo & interruption verifier."
+    }
+  ]
+}
